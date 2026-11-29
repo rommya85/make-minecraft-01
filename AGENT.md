@@ -46,9 +46,9 @@ fixed house games, so handed in unchanged it plays as that game.
    `RULES.txt` gives the command), so the recordings show its anchor.
 2. Write your own game under `game/`, in files with one clear job each, named for what they do: the outline the judge
    reads shows file names and declarations. Any library you use goes under `game/vendor/` as its `*.min.js` build.
-3. Build in rounds, never in one go: write, run the game and the kit's local check, then revise. You write a whole
-   file in one message, and the transcript gate's thinking_revised asks that some counted file take its final content
-   from at least two of your messages; a real build revises its files many times anyway.
+3. Build in rounds, never in one go: write, run the game and the kit's local check, then revise. Freebuff writes a
+   whole file in one message, and the transcript gate's thinking_revised asks that some counted file take its final
+   content from at least two of your messages; a real build revises its files many times anyway.
 4. Play it in a desktop browser and take 3 or 4 screenshots of the game itself (title, play with the twist at work,
    a build, a win or a fall) into `screenshots/`, real renders, never edited.
 5. Run `mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts` and check `out/dossier.json` is written. Commit.

@@ -1,18 +1,24 @@
-// Ember Spire's hand-in program. Node 22, its standard library only: no install step.
-// The game is already static files under game/ and its four real renders live under
-// screenshots/. This program copies both beside the output directory and asks the kit's
-// dossier library to describe them for the judge, with the gate's own limits.
+// Ember Spire — the hand-in program (Node 22, standard library only).
+// It copies this repository's game/ and screenshots/ into the output directory
+// and writes dossier.json with the vendored make.fun library, so the judge gets
+// the source outline and a contact sheet of the four staged renders.
+// Local run: mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
-const project = dirname(fileURLToPath(import.meta.url));
-const destination = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const here = fileURLToPath(new URL('.', import.meta.url));
+const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The limits the sealed scorer applies: dossier text, screenshot count and size, and the
-// game folder's file count, byte count and longest path.
-const gateLimits = {
+mkdirSync(out, { recursive: true });
+cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+if (existsSync(join(here, 'screenshots'))) {
+  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+}
+
+// Same caps the scorer uses, so a dossier we write locally is the one it rebuilds.
+const caps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   game_max_files: 993,
@@ -20,14 +26,5 @@ const gateLimits = {
   game_path_max_bytes: 1000,
 };
 
-function copyFolder(name: string) {
-  const source = join(project, name);
-  if (!existsSync(source)) return;
-  cpSync(source, join(destination, name), { recursive: true });
-}
-
-mkdirSync(destination, { recursive: true });
-copyFolder('game');
-copyFolder('screenshots');
-
-writeFileSync(join(destination, 'dossier.json'), buildDossier(destination, gateLimits));
+writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+console.log(`wrote ${join(out, 'dossier.json')}`);

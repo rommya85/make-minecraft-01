@@ -1,156 +1,151 @@
-// All of Ember Spire's sound is synthesised with WebAudio; no audio file is loaded.
-// A low noise loop rumbles under the island, the pickaxe has a pitch per block, the
-// lava warning is a two-tone klaxon and the Beacon answers with a rising chime.
-import { COAL, EMBER, IRON, LEAVES, STONE } from './settings.js';
-
+// Ember Spire — every sound is synthesised in the browser with WebAudio: no
+// files, no samples. One job: short block sounds, the ember sea's low rumble,
+// the rise warning, the Beacon chime and the win/lose stingers.
 export class Soundscape {
   constructor() {
-    this.context = null;
+    this.ctx = null;
     this.master = null;
-    this.noise = null;
+    this.rumble = null;
     this.rumbleGain = null;
     this.muted = false;
   }
 
-  /** Create the audio graph on the first real gesture, as browsers require. */
-  unlock() {
-    if (!this.context) {
-      const AudioCtor = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtor) return;
-      this.context = new AudioCtor();
-      this.master = this.context.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.85;
-      this.master.connect(this.context.destination);
-
-      const length = Math.floor(this.context.sampleRate * 2);
-      this.noise = this.context.createBuffer(1, length, this.context.sampleRate);
-      const data = this.noise.getChannelData(0);
-      let last = 0;
-      for (let i = 0; i < length; i += 1) {
-        last = last * 0.94 + (Math.random() * 2 - 1) * 0.06;
-        data[i] = last * 3.2;
-      }
-
-      const source = this.context.createBufferSource();
-      source.buffer = this.noise;
-      source.loop = true;
-      const filter = this.context.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 95;
-      this.rumbleGain = this.context.createGain();
-      this.rumbleGain.gain.value = 0;
-      source.connect(filter).connect(this.rumbleGain).connect(this.master);
-      source.start();
+  /** Called from the first real click, as browsers require a gesture. */
+  wake() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return;
     }
-    if (this.context.state === 'suspended') this.context.resume();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    this.ctx = new AudioCtx();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : 0.55;
+    this.master.connect(this.ctx.destination);
+
+    const buffer = this.ctx.createBuffer(1, this.ctx.sampleRate * 2, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
+    this.noiseBuffer = buffer;
+
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 90;
+    filter.Q.value = 1.2;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start();
+    this.rumble = source;
+    this.rumbleGain = gain;
   }
 
   setMuted(muted) {
     this.muted = muted;
-    if (this.master) this.master.gain.value = muted ? 0 : 0.85;
+    if (this.master) this.master.gain.value = muted ? 0 : 0.55;
   }
 
-  ready() {
-    return this.context && this.context.state === 'running';
+  toggle() {
+    this.setMuted(!this.muted);
+    return this.muted;
   }
 
-  tone({ freq = 440, end = freq, type = 'sine', duration = 0.2, volume = 0.16, delay = 0 }) {
-    if (!this.ready()) return;
-    const at = this.context.currentTime + delay;
-    const oscillator = this.context.createOscillator();
-    const gain = this.context.createGain();
-    oscillator.type = type;
-    oscillator.frequency.setValueAtTime(freq, at);
-    oscillator.frequency.exponentialRampToValueAtTime(Math.max(20, end), at + duration);
-    gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(volume, at + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-    oscillator.connect(gain).connect(this.master);
-    oscillator.start(at);
-    oscillator.stop(at + duration + 0.02);
+  /** 0..1 how close the ember sea feels, for the continuous rumble bed. */
+  setRumble(amount) {
+    if (!this.rumbleGain) return;
+    this.rumbleGain.gain.setTargetAtTime(Math.max(0, Math.min(1, amount)) * 0.34, this.ctx.currentTime, 0.4);
   }
 
-  burst({ duration = 0.12, volume = 0.18, cutoff = 1800, delay = 0, type = 'bandpass' }) {
-    if (!this.ready()) return;
-    const at = this.context.currentTime + delay;
-    const source = this.context.createBufferSource();
-    source.buffer = this.noise;
-    const filter = this.context.createBiquadFilter();
-    filter.type = type;
+  tone(freq, duration, type = 'sine', volume = 0.2, slide = null) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slide), now + duration);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(volume, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  hiss(duration, cutoff, volume) {
+    if (!this.ctx || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
     filter.frequency.value = cutoff;
     filter.Q.value = 0.9;
-    const gain = this.context.createGain();
-    gain.gain.setValueAtTime(volume, at);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-    source.connect(filter).connect(gain).connect(this.master);
-    source.start(at);
-    source.stop(at + duration + 0.02);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start(now);
+    source.stop(now + duration);
   }
 
-  /** Soft repeated tap while the pickaxe works; pitch tells the material. */
-  dig(block) {
-    const pitch = block === STONE ? 130 : block === LEAVES ? 320 : 190;
-    this.burst({ duration: 0.07, volume: 0.06, cutoff: 1200 + pitch });
-    this.tone({ freq: pitch, end: pitch * 0.8, type: 'triangle', duration: 0.07, volume: 0.05 });
+  dig(blockId) {
+    const pitch = blockId === 6 ? 196 : blockId === 3 ? 142 : 168;
+    this.tone(pitch, 0.07, 'square', 0.05, pitch * 0.7);
+    this.hiss(0.05, 900, 0.035);
   }
 
-  /** The block gives way. Ore rings brighter. */
-  breakBlock(block) {
-    const pitch = block === EMBER ? 300 : block === COAL ? 150 : block === IRON ? 240 : 120;
-    this.burst({ duration: 0.24, volume: 0.26, cutoff: 1400 });
-    this.tone({ freq: pitch, end: pitch * 0.6, type: 'square', duration: 0.18, volume: 0.07 });
-    if (block === EMBER) this.tone({ freq: 620, end: 940, type: 'sine', duration: 0.3, volume: 0.09, delay: 0.05 });
+  breakBlock(blockId) {
+    const pitch = blockId === 6 ? 320 : 210;
+    this.tone(pitch, 0.16, 'triangle', 0.1, pitch * 0.45);
+    this.hiss(0.18, 1500, 0.1);
   }
 
   place() {
-    this.burst({ duration: 0.05, volume: 0.12, cutoff: 2400, type: 'highpass' });
-    this.tone({ freq: 210, end: 160, type: 'triangle', duration: 0.08, volume: 0.08 });
+    this.tone(520, 0.05, 'square', 0.05, 420);
+    this.hiss(0.04, 2200, 0.03);
   }
 
-  jump() {
-    this.tone({ freq: 190, end: 260, type: 'sine', duration: 0.09, volume: 0.045 });
+  denied() {
+    this.tone(130, 0.16, 'sawtooth', 0.06, 96);
   }
 
-  riseWarning() {
-    this.tone({ freq: 310, end: 210, type: 'sawtooth', duration: 0.28, volume: 0.14 });
-    this.tone({ freq: 310, end: 210, type: 'sawtooth', duration: 0.28, volume: 0.14, delay: 0.36 });
+  warn() {
+    this.tone(660, 0.14, 'triangle', 0.09);
+    setTimeout(() => this.tone(880, 0.16, 'triangle', 0.09), 150);
   }
 
-  lavaRise() {
-    this.burst({ duration: 1.1, volume: 0.34, cutoff: 260, type: 'lowpass' });
-    this.tone({ freq: 70, end: 42, type: 'sine', duration: 1.2, volume: 0.16 });
+  rise() {
+    this.tone(70, 1.1, 'sawtooth', 0.16, 42);
+    this.hiss(1.2, 320, 0.14);
   }
 
-  /** Called each frame with 0..1 closeness to the lava, for the ambient bed. */
-  setRumble(amount) {
-    if (!this.rumbleGain || !this.context) return;
-    const target = Math.min(0.4, Math.max(0, amount));
-    this.rumbleGain.gain.setTargetAtTime(target, this.context.currentTime, 0.4);
-  }
-
-  beaconChime() {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((freq, index) => {
-      this.tone({ freq, end: freq * 1.01, type: 'sine', duration: 0.55, volume: 0.12, delay: index * 0.14 });
-    });
-    this.tone({ freq: 130.81, end: 65.4, type: 'triangle', duration: 1.8, volume: 0.12 });
-  }
-
-  winFanfare() {
-    const melody = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5, 1318.5];
-    melody.forEach((freq, index) => {
-      this.tone({ freq, end: freq, type: 'triangle', duration: 0.32, volume: 0.1, delay: index * 0.13 });
+  chime() {
+    [523, 659, 784, 1046].forEach((note, i) => {
+      setTimeout(() => this.tone(note, 0.4, 'sine', 0.12), i * 110);
     });
   }
 
-  lose() {
-    this.tone({ freq: 220, end: 55, type: 'sawtooth', duration: 1.6, volume: 0.16 });
-    this.tone({ freq: 110, end: 40, type: 'sine', duration: 1.9, volume: 0.14 });
+  fanfare() {
+    const notes = [523, 659, 784, 1046, 1318];
+    notes.forEach((note, i) => {
+      setTimeout(() => this.tone(note, 0.5, 'triangle', 0.14), i * 120);
+    });
+    setTimeout(() => this.tone(1046, 1.2, 'sine', 0.12), 700);
   }
 
-  deny() {
-    this.tone({ freq: 170, end: 130, type: 'square', duration: 0.12, volume: 0.06 });
+  descent() {
+    [392, 330, 262, 196].forEach((note, i) => {
+      setTimeout(() => this.tone(note, 0.5, 'sawtooth', 0.08, note * 0.8), i * 160);
+    });
+    this.hiss(1.4, 240, 0.12);
   }
 }
-
-export const ORE_SOUND = { COAL, IRON, EMBER };

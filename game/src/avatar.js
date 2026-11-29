@@ -1,275 +1,312 @@
-// The prospector: an AABB body that walks, jumps and falls through the voxel grid, plus the
-// block-built character the third-person camera follows. Collision is resolved one axis at
-// a time; a small step-up lets the body walk up the summit's one-block terraces.
+// Ember Spire — the hero and the camera that watches them. One job: AABB
+// physics against the voxel grid, a blocky miner built from boxes, and an orbit
+// camera that follows without pointer lock (so the character stays in frame).
 import * as THREE from 'three';
-import { AIR, BODY, TORCH } from './settings.js';
+import { HERO, ORBIT } from './tuning.js';
 
-const EPS = 0.001;
+const HALF = HERO.HALF;
+const HEIGHT = HERO.HEIGHT;
+const SKIN = 0.0015;
 
-function material(color) {
-  return new THREE.MeshLambertMaterial({ color });
+function box(w, h, d, colour, emissive = 0x000000) {
+  const material = new THREE.MeshLambertMaterial({ color: colour, emissive });
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  return mesh;
 }
 
-/** Build the character from boxes: boots, coat, scarf, hood, goggles, pack and pickaxe. */
-function buildCharacter() {
-  const root = new THREE.Group();
-  root.name = 'prospector';
+/** A miner in a teal cloak with an ember scarf and brass goggles. */
+function buildMiner() {
+  const group = new THREE.Group();
+  group.name = 'miner';
 
-  const boot = material('#2a2228');
-  const trouser = material('#3a3b42');
-  const coat = material('#2f6b6b');
-  const coatDark = material('#255556');
-  const scarf = material('#ff7f3f');
-  const skin = material('#d8a16f');
-  const hood = material('#223f45');
-  const brass = material('#e8b45a');
-  const wood = material('#7a5233');
+  const cloak = 0x2e6f6a;
+  const cloakDark = 0x22514f;
+  const scarf = 0xd96c2c;
+  const skin = 0xd7a071;
+  const boot = 0x3a3129;
+  const pack = 0x6d5138;
+
+  const torso = box(0.56, 0.66, 0.32, cloak);
+  torso.position.y = 1.05;
+  group.add(torso);
+
+  const belt = box(0.6, 0.1, 0.36, cloakDark);
+  belt.position.y = 0.76;
+  group.add(belt);
+
+  const scarfMesh = box(0.62, 0.13, 0.38, scarf);
+  scarfMesh.position.y = 1.35;
+  group.add(scarfMesh);
+
+  const head = box(0.46, 0.44, 0.42, skin);
+  head.position.y = 1.63;
+  group.add(head);
+
+  const cap = box(0.5, 0.12, 0.46, cloakDark);
+  cap.position.y = 1.87;
+  group.add(cap);
+
+  const goggles = box(0.4, 0.09, 0.05, 0x2c241c);
+  goggles.position.set(0, 1.7, -0.225);
+  group.add(goggles);
+
+  const glow = new THREE.MeshBasicMaterial({ color: 0xffd47a });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.03), glow);
+    eye.position.set(side * 0.11, 1.7, -0.24);
+    group.add(eye);
+  }
+
+  const backpack = box(0.36, 0.36, 0.16, pack);
+  backpack.position.set(0, 1.1, 0.25);
+  group.add(backpack);
 
   const legs = [];
-  const arms = [];
   for (const side of [-1, 1]) {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.145, 0.72, 0);
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.62, 0.22), trouser);
-    leg.position.y = -0.31;
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.3), boot);
-    shoe.position.set(0, -0.66, 0.04);
-    hip.add(leg, shoe);
-    root.add(hip);
+    hip.position.set(side * 0.15, 0.74, 0);
+    const leg = box(0.22, 0.7, 0.22, cloakDark);
+    leg.position.y = -0.35;
+    hip.add(leg);
+    const foot = box(0.24, 0.16, 0.3, boot);
+    foot.position.set(0, -0.62, -0.03);
+    hip.add(foot);
+    group.add(hip);
     legs.push(hip);
   }
 
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.64, 0.32), coat);
-  torso.position.y = 1.06;
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.09, 0.34), coatDark);
-  belt.position.y = 0.76;
-  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.62, 0.34), brass);
-  strap.position.set(0.14, 1.08, 0.005);
-  const scarfMesh = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.14, 0.36), scarf);
-  scarfMesh.position.y = 1.42;
-  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.4, 0.18), material('#5b4632'));
-  pack.position.set(0, 1.1, -0.25);
-
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.4), skin);
-  head.position.y = 1.66;
-  const hoodTop = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.18, 0.46), hood);
-  hoodTop.position.y = 1.88;
-  const hoodBack = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.5, 0.14), hood);
-  hoodBack.position.set(0, 1.7, -0.2);
-  const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 0.04), brass);
-  goggles.position.set(0, 1.72, 0.21);
-  const lensLeft = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.03), material('#1b2a2e'));
-  lensLeft.position.set(-0.1, 1.72, 0.235);
-  const lensRight = lensLeft.clone();
-  lensRight.position.x = 0.1;
-
-  const armPivots = [];
+  const arms = [];
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.37, 1.33, 0);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.56, 0.2), coatDark);
-    arm.position.y = -0.28;
-    const glove = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.14, 0.22), boot);
-    glove.position.y = -0.59;
-    shoulder.add(arm, glove);
-    root.add(shoulder);
-    armPivots.push(shoulder);
-
-    if (side === 1) {
-      // A short pickaxe in the right hand, visible in third person.
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.9, 0.06), wood);
-      handle.position.set(0.12, -0.32, 0.12);
-      handle.rotation.x = 0.5;
-      const headPick = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.12), material('#cf8a45'));
-      headPick.position.set(0.12, 0.05, 0.36);
-      headPick.rotation.x = 0.5;
-      shoulder.add(handle, headPick);
-    }
+    shoulder.position.set(side * 0.38, 1.31, 0);
+    const arm = box(0.16, 0.52, 0.18, cloak);
+    arm.position.y = -0.26;
+    shoulder.add(arm);
+    const hand = box(0.14, 0.14, 0.16, skin);
+    hand.position.y = -0.54;
+    shoulder.add(hand);
+    group.add(shoulder);
+    arms.push(shoulder);
   }
 
-  root.add(torso, belt, strap, scarfMesh, pack, head, hoodTop, hoodBack, goggles, lensLeft, lensRight);
-  root.traverse((child) => { child.castShadow = false; child.receiveShadow = false; });
-  return { root, legs, arms: armPivots };
+  // A small pickaxe in the right hand: the reason the island is in trouble.
+  const tool = new THREE.Group();
+  tool.position.set(0, -0.56, -0.02);
+  const handle = box(0.06, 0.42, 0.06, 0x7a5632);
+  handle.position.y = 0.1;
+  tool.add(handle);
+  const headSteel = box(0.34, 0.08, 0.09, 0x9aa6a4);
+  headSteel.position.y = 0.3;
+  tool.add(headSteel);
+  arms[1].add(tool);
+
+  return { group, legs, arms, torso };
 }
 
-export class Prospector {
-  constructor(island) {
+export class Hero {
+  constructor(island, scene) {
     this.island = island;
-    this.body = { x: 0.5, y: 20, z: 14.5, vx: 0, vy: 0, vz: 0, grounded: false, heading: Math.PI };
-    this.walkCycle = 0;
-    this.character = buildCharacter();
-    this.group = this.character.root;
-    this.group.scale.setScalar(0.98);
+    this.body = { x: island.spawn.x, y: island.spawn.y, z: island.spawn.z };
+    this.vx = 0;
+    this.vy = 0;
+    this.vz = 0;
+    this.grounded = false;
+    this.facing = Math.PI;
+    this.stride = 0;
+    this.rig = buildMiner();
+    this.mesh = this.rig.group;
+    this.mesh.position.set(this.body.x, this.body.y, this.body.z);
+    scene.add(this.mesh);
   }
 
-  reset(spawn) {
-    this.place(spawn.x, spawn.y, spawn.z);
-    this.body.heading = Math.PI;
+  reset(island) {
+    this.island = island;
+    this.body = { x: island.spawn.x, y: island.spawn.y, z: island.spawn.z };
+    this.vx = 0;
+    this.vy = 0;
+    this.vz = 0;
+    this.grounded = false;
+    this.stride = 0;
   }
 
-  place(x, y, z) {
-    Object.assign(this.body, { x, y, z, vx: 0, vy: 0, vz: 0, grounded: false });
-    this.syncMesh();
-  }
-
-  /** Cells the body's box overlaps at a position. */
-  overlaps(x, y, z) {
-    const half = BODY.half;
-    const x0 = Math.floor(x - half + EPS);
-    const x1 = Math.floor(x + half - EPS);
-    const y0 = Math.floor(y + EPS);
-    const y1 = Math.floor(y + BODY.height - EPS);
-    const z0 = Math.floor(z - half + EPS);
-    const z1 = Math.floor(z + half - EPS);
-    for (let cy = y0; cy <= y1; cy += 1) {
-      for (let cz = z0; cz <= z1; cz += 1) {
-        for (let cx = x0; cx <= x1; cx += 1) {
-          const id = this.island.get(cx, cy, cz);
-          if (id !== AIR && id !== TORCH) return true;
+  hitAt(x, y, z) {
+    const x0 = Math.floor(x - HALF + SKIN);
+    const x1 = Math.floor(x + HALF - SKIN);
+    const y0 = Math.floor(y + SKIN);
+    const y1 = Math.floor(y + HEIGHT - SKIN);
+    const z0 = Math.floor(z - HALF + SKIN);
+    const z1 = Math.floor(z + HALF - SKIN);
+    for (let by = y0; by <= y1; by += 1) {
+      for (let bz = z0; bz <= z1; bz += 1) {
+        for (let bx = x0; bx <= x1; bx += 1) {
+          if (this.island.solid(bx, by, bz)) return true;
         }
       }
     }
     return false;
   }
 
-  /** True when the body would overlap a solid cell at this position. */
-  blockedAt(x, y, z) {
-    return this.overlaps(x, y, z);
+  /** Ghost check used before placing a block: does a cell overlap the body? */
+  overlapsCell(x, y, z) {
+    const x0 = this.body.x - HALF;
+    const x1 = this.body.x + HALF;
+    const y0 = this.body.y;
+    const y1 = this.body.y + HEIGHT;
+    const z0 = this.body.z - HALF;
+    const z1 = this.body.z + HALF;
+    return x + 1 > x0 && x < x1 && y + 1 > y0 && y < y1 && z + 1 > z0 && z < z1;
   }
 
-  /** Whether a would-be placed block would sit inside the body. */
-  intersectsCell(cx, cy, cz) {
-    const b = this.body;
-    return cx + 1 > b.x - BODY.half && cx < b.x + BODY.half
-      && cy + 1 > b.y && cy < b.y + BODY.height
-      && cz + 1 > b.z - BODY.half && cz < b.z + BODY.half;
-  }
-
-  /** Advance the body by one step along a camera-relative wish direction. */
-  step(dt, wish, jump, sprint) {
-    const body = this.body;
-    const speed = sprint ? BODY.sprint : BODY.walk;
-    const length = Math.hypot(wish.x, wish.z);
-    const dirX = length > 0.001 ? wish.x / length : 0;
-    const dirZ = length > 0.001 ? wish.z / length : 0;
-
-    body.vx = dirX * speed;
-    body.vz = dirZ * speed;
-    if (jump && body.grounded) {
-      body.vy = BODY.jump;
-      body.grounded = false;
-    }
-    body.vy = Math.max(body.vy + BODY.gravity * dt, -34);
-
-    if (dirX !== 0 || dirZ !== 0) {
-      const target = Math.atan2(dirX, dirZ);
-      let delta = target - body.heading;
-      while (delta > Math.PI) delta -= Math.PI * 2;
-      while (delta < -Math.PI) delta += Math.PI * 2;
-      body.heading += delta * Math.min(1, dt * 12);
-      this.walkCycle += dt * speed * 1.7;
+  shift(axis, delta) {
+    if (!delta) return false;
+    this.body[axis] += delta;
+    if (!this.hitAt(this.body.x, this.body.y, this.body.z)) return false;
+    if (axis === 'x') {
+      this.body.x = delta > 0
+        ? Math.floor(this.body.x + HALF) - HALF - SKIN
+        : Math.floor(this.body.x - HALF) + 1 + HALF + SKIN;
+      this.vx = 0;
+    } else if (axis === 'z') {
+      this.body.z = delta > 0
+        ? Math.floor(this.body.z + HALF) - HALF - SKIN
+        : Math.floor(this.body.z - HALF) + 1 + HALF + SKIN;
+      this.vz = 0;
+    } else if (delta > 0) {
+      this.body.y = Math.floor(this.body.y + HEIGHT) - HEIGHT - SKIN;
+      this.vy = 0;
     } else {
-      this.walkCycle += dt * 1.2;
+      this.body.y = Math.ceil(this.body.y - 1e-4) + SKIN;
+      this.vy = 0;
+      this.grounded = true;
     }
-
-    this.moveX(body.vx * dt);
-    this.moveZ(body.vz * dt);
-    this.moveY(body.vy * dt);
-
-    if (this.overlaps(body.x, body.y, body.z)) {
-      // A block was placed or fell into the body: nudge it up and out.
-      body.y = Math.floor(body.y) + 1;
-    }
-    this.syncMesh();
+    return true;
   }
 
-  moveX(delta) {
-    if (delta === 0) return;
-    const b = this.body;
-    if (!this.blockedAt(b.x + delta, b.y, b.z)) {
-      b.x += delta;
-      return;
-    }
-    if (this.canStep(b.x + delta, b.y, b.z)) return;
-  }
+  /** Camera-relative intent, in blocks/second, plus jump and sprint flags. */
+  move(dt, intent, jump, sprint) {
+    const speed = sprint ? HERO.SPRINT : HERO.WALK;
+    const targetX = intent.x * speed;
+    const targetZ = intent.z * speed;
+    const grip = Math.min(1, dt * 16);
+    this.vx += (targetX - this.vx) * grip;
+    this.vz += (targetZ - this.vz) * grip;
 
-  moveZ(delta) {
-    if (delta === 0) return;
-    const b = this.body;
-    if (!this.blockedAt(b.x, b.y, b.z + delta)) {
-      b.z += delta;
-      return;
+    if (jump && this.grounded) {
+      this.vy = HERO.JUMP;
+      this.grounded = false;
     }
-    this.canStep(b.x, b.y, b.z + delta);
-  }
+    this.vy += HERO.GRAVITY * dt;
+    if (this.vy < -38) this.vy = -38;
 
-  /** Walk up a one-block lip instead of stopping dead at it. */
-  canStep(x, y, z) {
-    if (!this.body.grounded) return false;
-    for (let lift = 0.25; lift <= BODY.stepUp; lift += 0.1) {
-      if (!this.blockedAt(x, y + lift, z)) {
-        this.body.y = Math.floor(y + lift);
-        this.body.x = x;
-        this.body.z = z;
-        return true;
-      }
-    }
-    return false;
-  }
+    this.grounded = false;
+    this.shift('x', this.vx * dt);
+    this.shift('z', this.vz * dt);
+    this.shift('y', this.vy * dt);
 
-  moveY(delta) {
-    const b = this.body;
-    if (delta === 0) {
-      b.grounded = false;
-      return;
-    }
-    const next = b.y + delta;
-    if (!this.blockedAt(b.x, next, b.z)) {
-      b.y = next;
-      b.grounded = false;
-      return;
-    }
-    if (delta < 0) {
-      // Land on the highest solid top under the feet.
-      const half = BODY.half;
-      const x0 = Math.floor(b.x - half + EPS);
-      const x1 = Math.floor(b.x + half - EPS);
-      const z0 = Math.floor(b.z - half + EPS);
-      const z1 = Math.floor(b.z + half - EPS);
-      let floor = -Infinity;
-      const footY = Math.floor(next + EPS);
-      for (let cz = z0; cz <= z1; cz += 1) {
-        for (let cx = x0; cx <= x1; cx += 1) {
-          const id = this.island.get(cx, footY, cz);
-          if (id !== AIR && id !== TORCH) floor = Math.max(floor, footY + 1);
-        }
-      }
-      b.y = floor === -Infinity ? next : floor;
-      b.vy = 0;
-      b.grounded = true;
+    const moving = Math.hypot(this.vx, this.vz) > 0.4;
+    if (moving) {
+      const wanted = Math.atan2(this.vx, this.vz) + Math.PI;
+      let turn = wanted - this.facing;
+      while (turn > Math.PI) turn -= Math.PI * 2;
+      while (turn < -Math.PI) turn += Math.PI * 2;
+      this.facing += turn * Math.min(1, dt * 12);
+      this.stride += dt * (sprint ? 13 : 9);
     } else {
-      // Bump the head on the ceiling.
-      b.y = Math.floor(b.y + BODY.height) - BODY.height - EPS;
-      b.vy = 0;
+      this.stride += dt * 2.2;
+    }
+    this.pose(moving);
+  }
+
+  pose(moving) {
+    const swing = moving ? Math.sin(this.stride) * 0.7 : Math.sin(this.stride) * 0.04;
+    this.rig.legs[0].rotation.x = swing;
+    this.rig.legs[1].rotation.x = -swing;
+    this.rig.arms[0].rotation.x = -swing * 0.8;
+    this.rig.arms[1].rotation.x = swing * 0.6;
+    this.rig.group.position.set(this.body.x, this.body.y, this.body.z);
+    this.rig.group.rotation.y = this.facing;
+    const bob = this.grounded ? Math.abs(Math.sin(this.stride)) * (moving ? 0.035 : 0.01) : 0;
+    this.rig.torso.position.y = 1.05 + bob;
+    this.rig.group.position.y = this.body.y + bob;
+  }
+
+  eye() {
+    return { x: this.body.x, y: this.body.y + HERO.EYE, z: this.body.z };
+  }
+}
+
+/** A third-person orbit rig: drag to turn, wheel to zoom, never clips inside rock. */
+export class OrbitCamera {
+  constructor(camera, island) {
+    this.camera = camera;
+    this.island = island;
+    this.yaw = 0;
+    this.pitch = 0.34;
+    this.wanted = ORBIT.START;
+    this.distance = ORBIT.START;
+    this.focus = new THREE.Vector3();
+    this.first = true;
+    this.collide = true;
+  }
+
+  rotate(dx, dy) {
+    this.yaw -= dx * 0.005;
+    this.pitch = Math.max(-0.12, Math.min(1.15, this.pitch + dy * 0.004));
+  }
+
+  zoom(delta) {
+    this.wanted = Math.max(ORBIT.NEAR, Math.min(ORBIT.FAR, this.wanted + delta * 0.0025));
+  }
+
+  aim(yaw, pitch, distance) {
+    if (yaw !== undefined) this.yaw = yaw;
+    if (pitch !== undefined) this.pitch = pitch;
+    if (distance !== undefined) {
+      this.wanted = distance;
+      this.distance = distance;
     }
   }
 
-  /** Eye height, the origin of the pickaxe ray. */
-  eye(out) {
-    out.set(this.body.x, this.body.y + BODY.eye, this.body.z);
-    return out;
-  }
+  follow(hero, dt, shake = 0) {
+    const target = new THREE.Vector3(hero.body.x, hero.body.y + 1.25, hero.body.z);
+    if (this.first) {
+      this.focus.copy(target);
+      this.first = false;
+    } else {
+      this.focus.lerp(target, Math.min(1, dt * 12));
+    }
 
-  syncMesh() {
-    const b = this.body;
-    this.group.position.set(b.x, b.y, b.z);
-    this.group.rotation.y = b.heading;
-    const moving = Math.hypot(b.vx, b.vz) > 0.2 && b.grounded;
-    const swing = moving ? Math.sin(this.walkCycle) * 0.6 : Math.sin(this.walkCycle * 0.5) * 0.05;
-    this.character.legs[0].rotation.x = swing;
-    this.character.legs[1].rotation.x = -swing;
-    this.character.arms[0].rotation.x = -swing * 0.8;
-    this.character.arms[1].rotation.x = swing * 0.6 - 0.15;
-    this.group.position.y += moving ? Math.abs(Math.sin(this.walkCycle)) * 0.035 : 0;
+    const flat = Math.cos(this.pitch);
+    const dir = new THREE.Vector3(
+      Math.sin(this.yaw) * flat,
+      Math.sin(this.pitch),
+      Math.cos(this.yaw) * flat,
+    );
+    this.distance += (this.wanted - this.distance) * Math.min(1, dt * 8);
+
+    let span = this.distance;
+    const hit = this.collide && this.island.raycast(
+      this.focus.x, this.focus.y, this.focus.z,
+      dir.x, dir.y, dir.z,
+      span + 0.5,
+    );
+    if (hit) {
+      const cut = Math.max(1.4, Math.hypot(
+        hit.x + 0.5 - this.focus.x,
+        hit.y + 0.5 - this.focus.y,
+        hit.z + 0.5 - this.focus.z,
+      ) - 0.55);
+      span = Math.min(span, cut);
+    }
+
+    const jitter = shake > 0
+      ? new THREE.Vector3((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake)
+      : new THREE.Vector3();
+    this.camera.position.set(
+      this.focus.x + dir.x * span + jitter.x,
+      this.focus.y + dir.y * span + jitter.y,
+      this.focus.z + dir.z * span + jitter.z,
+    );
+    this.camera.lookAt(this.focus.x + jitter.x * 0.3, this.focus.y + 0.1 + jitter.y * 0.3, this.focus.z + jitter.z * 0.3);
   }
 }

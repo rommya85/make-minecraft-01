@@ -1,135 +1,163 @@
-// Keyboard and mouse for the island: WASD walking, Space jumping, Shift sprinting,
-// left-drag to orbit and left-hold to mine, right-click or F to place, 1-6 for the
-// hotbar, E to light the Beacon, P/R/M for pause, restart and mute.
-const DRAG_THRESHOLD = 5;
-const HOLD_DELAY = 130;
+// Ember Spire — keyboard and mouse. One job: turn raw events into a small,
+// frame-friendly intent object (move, jump, mine, place, orbit, zoom, pause)
+// without ever grabbing pointer lock, so the game stays easy to test.
+import { HOTBAR } from './tuning.js';
 
 export class Controls {
   constructor(canvas) {
     this.canvas = canvas;
-    this.held = new Set();
-    this.pressed = [];
-    this.orbit = { x: 0, y: 0 };
-    this.zoom = 0;
-    this.places = 0;
-    this.tapMine = false;
-    this.leftDown = false;
-    this.dragged = false;
-    this.downAt = 0;
-    this.downX = 0;
-    this.downY = 0;
+    this.keys = new Set();
+    this.left = false;
+    this.right = false;
+    this.dragX = 0;
+    this.dragY = 0;
+    this.zoomDelta = 0;
+    this.placeWanted = false;
+    this.interactWanted = false;
+    this.pauseWanted = false;
+    this.restartWanted = false;
+    this.muteWanted = false;
+    this.slotWanted = -1;
+    this.selected = 0;
+    this.pointer = null;
 
-    window.addEventListener('keydown', (event) => {
-      if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
-      if (!event.repeat) this.pressed.push(event.code);
-      this.held.add(event.code);
+    window.addEventListener('keydown', (event) => this.onKey(event, true));
+    window.addEventListener('keyup', (event) => this.onKey(event, false));
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+      this.left = false;
     });
-    window.addEventListener('keyup', (event) => this.held.delete(event.code));
-    window.addEventListener('blur', () => this.releaseAll());
+
+    canvas.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      canvas.focus?.();
+      this.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      if (event.button === 0) this.left = true;
+      if (event.button === 2) {
+        this.right = true;
+        this.placeWanted = true;
+      }
+    });
+
+    window.addEventListener('pointermove', (event) => {
+      if (!this.pointer || event.pointerId !== this.pointer.id) return;
+      const dx = event.clientX - this.pointer.x;
+      const dy = event.clientY - this.pointer.y;
+      this.dragX += dx;
+      this.dragY += dy;
+      this.pointer.x = event.clientX;
+      this.pointer.y = event.clientY;
+    });
+
+    window.addEventListener('pointerup', (event) => {
+      if (event.button === 0) this.left = false;
+      if (event.button === 2) this.right = false;
+      if (this.pointer && event.pointerId === this.pointer.id) this.pointer = null;
+    });
 
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-    canvas.addEventListener('pointerdown', (event) => this.onPointerDown(event));
-    window.addEventListener('pointermove', (event) => this.onPointerMove(event));
-    window.addEventListener('pointerup', (event) => this.onPointerUp(event));
     canvas.addEventListener('wheel', (event) => {
       event.preventDefault();
-      this.zoom += event.deltaY;
+      this.zoomDelta += event.deltaY;
     }, { passive: false });
   }
 
-  onPointerDown(event) {
-    if (event.button === 2) {
-      this.places += 1;
-      event.preventDefault();
-      return;
-    }
-    if (event.button !== 0) return;
-    this.leftDown = true;
-    this.dragged = false;
-    this.downAt = performance.now();
-    this.downX = event.clientX;
-    this.downY = event.clientY;
-    this.canvas.setPointerCapture?.(event.pointerId);
-  }
-
-  onPointerMove(event) {
-    if (!this.leftDown) return;
-    const dx = event.movementX ?? 0;
-    const dy = event.movementY ?? 0;
-    if (Math.abs(event.clientX - this.downX) + Math.abs(event.clientY - this.downY) > DRAG_THRESHOLD) this.dragged = true;
-    if (this.dragged) {
-      this.orbit.x += dx;
-      this.orbit.y += dy;
+  onKey(event, down) {
+    const code = event.code;
+    if (code === 'Space' || code.startsWith('Arrow')) event.preventDefault();
+    if (down) {
+      if (this.keys.has(code)) return; // ignore key repeat for one-shot actions
+      this.keys.add(code);
+      if (code === 'KeyE') this.interactWanted = true;
+      if (code === 'KeyF') this.placeWanted = true;
+      if (code === 'KeyP' || code === 'Escape') this.pauseWanted = true;
+      if (code === 'KeyR') this.restartWanted = true;
+      if (code === 'KeyM') this.muteWanted = true;
+      const digit = /^Digit([1-6])$/.exec(code);
+      if (digit) {
+        this.selected = Number(digit[1]) - 1;
+        this.slotWanted = this.selected;
+      }
+    } else {
+      this.keys.delete(code);
     }
   }
 
-  onPointerUp(event) {
-    if (event.button !== 0 || !this.leftDown) return;
-    this.leftDown = false;
-    if (!this.dragged && performance.now() - this.downAt < 240) this.tapMine = true;
+  held(code) {
+    return this.keys.has(code);
   }
 
-  releaseAll() {
-    this.held.clear();
-    this.leftDown = false;
-    this.dragged = false;
-  }
-
-  /** Walking wish in local axes: forward is +1 toward where the camera looks. */
-  axes() {
-    const forward = (this.held.has('KeyW') || this.held.has('ArrowUp') ? 1 : 0)
-      - (this.held.has('KeyS') || this.held.has('ArrowDown') ? 1 : 0);
-    const strafe = (this.held.has('KeyD') || this.held.has('ArrowRight') ? 1 : 0)
-      - (this.held.has('KeyA') || this.held.has('ArrowLeft') ? 1 : 0);
-    return { forward, strafe };
+  /** Horizontal wish direction in world space, from the camera's yaw. */
+  intent(yaw) {
+    const ahead = (this.held('KeyW') || this.held('ArrowUp') ? 1 : 0) - (this.held('KeyS') || this.held('ArrowDown') ? 1 : 0);
+    const side = (this.held('KeyD') || this.held('ArrowRight') ? 1 : 0) - (this.held('KeyA') || this.held('ArrowLeft') ? 1 : 0);
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    let x = fx * ahead + rx * side;
+    let z = fz * ahead + rz * side;
+    const length = Math.hypot(x, z);
+    if (length > 1) {
+      x /= length;
+      z /= length;
+    }
+    return { x, z };
   }
 
   get jump() {
-    return this.held.has('Space');
+    return this.held('Space');
   }
 
   get sprint() {
-    return this.held.has('ShiftLeft') || this.held.has('ShiftRight');
+    return this.held('ShiftLeft') || this.held('ShiftRight');
   }
 
-  /** Mining begins after a short still hold, so a camera drag never digs. */
-  get mining() {
-    return this.leftDown && !this.dragged && performance.now() - this.downAt >= HOLD_DELAY;
+  block() {
+    return HOTBAR[this.selected] ?? HOTBAR[0];
   }
 
-  takeTapMine() {
-    const tap = this.tapMine;
-    this.tapMine = false;
-    return tap;
-  }
-
-  takeActions() {
-    const actions = this.pressed;
-    this.pressed = [];
-    return actions;
-  }
-
-  takeOrbit() {
-    const delta = { x: this.orbit.x, y: this.orbit.y };
-    this.orbit.x = 0;
-    this.orbit.y = 0;
-    return delta;
+  /** Pull the frame's pointer motion and clear it. */
+  takeLook() {
+    const out = { x: this.dragX, y: this.dragY };
+    this.dragX = 0;
+    this.dragY = 0;
+    return out;
   }
 
   takeZoom() {
-    const delta = this.zoom;
-    this.zoom = 0;
-    return delta;
+    const out = this.zoomDelta;
+    this.zoomDelta = 0;
+    return out;
   }
 
-  takePlaces() {
-    const count = this.places;
-    this.places = 0;
-    return count;
+  takePlace() {
+    const out = this.placeWanted;
+    this.placeWanted = false;
+    return out;
   }
 
-  releaseHold() {
-    this.leftDown = false;
-    this.dragged = false;
+  takeInteract() {
+    const out = this.interactWanted;
+    this.interactWanted = false;
+    return out;
+  }
+
+  takePause() {
+    const out = this.pauseWanted;
+    this.pauseWanted = false;
+    return out;
+  }
+
+  takeRestart() {
+    const out = this.restartWanted;
+    this.restartWanted = false;
+    return out;
+  }
+
+  takeMute() {
+    const out = this.muteWanted;
+    this.muteWanted = false;
+    return out;
   }
 }

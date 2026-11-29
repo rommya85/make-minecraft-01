@@ -1,119 +1,143 @@
-// Small voxel debris for feedback: block-break bursts, embers spat out by the rising
-// lava, gold dust around a lit Beacon and the final win shower. Meshes are pooled so a
-// long run does not leak materials.
+// Ember Spire — the small theatre of breaking, placing and burning. One job:
+// a pooled instanced particle system plus a screen-shake value the camera reads.
 import * as THREE from 'three';
-import { seeded } from './rng.js';
+import { BLOCK_LOOK } from './tuning.js';
 
-const MAX = 320;
+const POOL = 320;
 
-export class Effects {
+function hexToRgb(hex) {
+  const value = Number.parseInt(hex.replace('#', ''), 16);
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255].map((c) => c / 255);
+}
+
+export class Embers {
   constructor(scene) {
-    this.scene = scene;
-    this.random = seeded(9917);
-    this.geometry = new THREE.BoxGeometry(0.15, 0.15, 0.15);
-    this.pool = [];
-    this.live = [];
-    this.sparkClock = 0;
-    for (let i = 0; i < MAX; i += 1) {
-      const material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true });
-      const mesh = new THREE.Mesh(this.geometry, material);
-      mesh.visible = false;
-      scene.add(mesh);
-      this.pool.push({ mesh, velocity: new THREE.Vector3(), spin: 0, life: 0, maxLife: 0 });
+    this.geometry = new THREE.BoxGeometry(1, 1, 1);
+    this.material = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: false });
+    this.mesh = new THREE.InstancedMesh(this.geometry, this.material, POOL);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.name = 'embers';
+    scene.add(this.mesh);
+
+    this.particles = [];
+    for (let i = 0; i < POOL; i += 1) {
+      this.particles.push({
+        alive: false,
+        x: 0, y: 0, z: 0,
+        vx: 0, vy: 0, vz: 0,
+        life: 0,
+        span: 1,
+        size: 0.1,
+        r: 1, g: 1, b: 1,
+      });
+    }
+    this.cursor = 0;
+    this.dummy = new THREE.Object3D();
+    this.colours = new Float32Array(POOL * 3);
+    this.mesh.instanceColor = new THREE.InstancedBufferAttribute(this.colours, 3);
+    this.shakeAmount = 0;
+    this.hideAll();
+  }
+
+  hideAll() {
+    this.dummy.position.set(0, -999, 0);
+    this.dummy.scale.setScalar(0);
+    this.dummy.updateMatrix();
+    for (let i = 0; i < POOL; i += 1) this.mesh.setMatrixAt(i, this.dummy.matrix);
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  spawn(x, y, z, rgb, count, spread = 2.6, size = 0.11) {
+    for (let n = 0; n < count; n += 1) {
+      const p = this.particles[this.cursor];
+      this.cursor = (this.cursor + 1) % POOL;
+      p.alive = true;
+      p.x = x + (Math.random() - 0.5) * 0.7;
+      p.y = y + (Math.random() - 0.5) * 0.7;
+      p.z = z + (Math.random() - 0.5) * 0.7;
+      p.vx = (Math.random() - 0.5) * spread;
+      p.vy = Math.random() * spread * 0.9;
+      p.vz = (Math.random() - 0.5) * spread;
+      p.span = 0.45 + Math.random() * 0.55;
+      p.life = p.span;
+      p.size = size * (0.6 + Math.random() * 0.8);
+      const jitter = 0.85 + Math.random() * 0.3;
+      p.r = Math.min(1, rgb[0] * jitter);
+      p.g = Math.min(1, rgb[1] * jitter);
+      p.b = Math.min(1, rgb[2] * jitter);
     }
   }
 
-  obtain(color) {
-    const particle = this.pool.pop();
-    if (!particle) return null;
-    particle.mesh.visible = true;
-    particle.mesh.material.color.set(color);
-    particle.mesh.material.opacity = 1;
-    particle.mesh.scale.setScalar(0.7 + this.random() * 0.9);
-    particle.life = 0;
-    this.live.push(particle);
-    return particle;
+  /** A block shatters into its own colours. */
+  burst(x, y, z, blockId) {
+    const look = BLOCK_LOOK[blockId];
+    const rgb = hexToRgb(look?.colour ?? '#ffffff');
+    this.spawn(x + 0.5, y + 0.5, z + 0.5, rgb, 14, 3.1, 0.1);
+    if (blockId === 6) this.spawn(x + 0.5, y + 0.5, z + 0.5, [1, 0.55, 0.1], 10, 3.8, 0.07);
   }
 
-  /** Chips of the broken block flying out of its cell. */
-  blockBurst(cell, color, count = 12) {
-    for (let i = 0; i < count; i += 1) {
-      const particle = this.obtain(color);
-      if (!particle) return;
-      particle.mesh.position.set(cell.x + 0.2 + this.random() * 0.6, cell.y + 0.2 + this.random() * 0.6, cell.z + 0.2 + this.random() * 0.6);
-      particle.velocity.set((this.random() - 0.5) * 4.4, 1.5 + this.random() * 3.4, (this.random() - 0.5) * 4.4);
-      particle.spin = (this.random() - 0.5) * 12;
-      particle.maxLife = 0.6 + this.random() * 0.6;
+  /** Sparks along the lava line where blocks are being swallowed. */
+  sizzle(cells) {
+    const sample = Math.min(10, cells.length);
+    for (let i = 0; i < sample; i += 1) {
+      const [x, y, z] = cells[Math.floor(Math.random() * cells.length)];
+      this.spawn(
+        x + 0.5, y + 0.9, z + 0.5,
+        [1, 0.55, 0.12], 8, 2.4, 0.08,
+      );
     }
   }
 
-  /** Embers lifted off the lava where it just ate the island. */
-  sizzle(points, count = 22) {
-    for (let i = 0; i < count; i += 1) {
-      const point = points[Math.floor(this.random() * points.length)];
-      if (!point) return;
-      const particle = this.obtain(this.random() < 0.5 ? '#ffb756' : '#ff6a24');
-      if (!particle) return;
-      particle.mesh.position.set(point[0] + this.random(), point[1] + 0.1 + this.random() * 0.4, point[2] + this.random());
-      particle.velocity.set((this.random() - 0.5) * 1.8, 2.4 + this.random() * 3.2, (this.random() - 0.5) * 1.8);
-      particle.spin = (this.random() - 0.5) * 6;
-      particle.maxLife = 0.8 + this.random() * 0.9;
-    }
+  sparkle(x, y, z, count = 20) {
+    this.spawn(x, y, z, [1, 0.9, 0.5], count, 5.2, 0.09);
   }
 
-  /** A knot of golden dust orbiting a lit Beacon. */
-  beaconDust(center, dt) {
-    this.sparkClock += dt;
-    if (this.sparkClock < 0.08) return;
-    this.sparkClock = 0;
-    const particle = this.obtain(this.random() < 0.4 ? '#fff2bc' : '#ffbf4d');
-    if (!particle) return;
-    const angle = this.random() * Math.PI * 2;
-    const radius = 0.4 + this.random() * 0.9;
-    particle.mesh.position.set(center.x + Math.cos(angle) * radius, center.y + 0.4 + this.random() * 2.6, center.z + Math.sin(angle) * radius);
-    particle.velocity.set(Math.cos(angle) * 0.4, 1.1 + this.random(), Math.sin(angle) * 0.4);
-    particle.spin = 3;
-    particle.maxLife = 1 + this.random();
+  shake(amount) {
+    this.shakeAmount = Math.min(1, this.shakeAmount + amount);
   }
 
-  /** Golden and teal confetti for the win screen. */
-  celebration(center) {
-    for (let i = 0; i < 90; i += 1) {
-      const color = ['#ffd27a', '#ff8a3d', '#8fe0c8', '#fff2cf'][Math.floor(this.random() * 4)];
-      const particle = this.obtain(color);
-      if (!particle) return;
-      particle.mesh.position.set(center.x + (this.random() - 0.5) * 4, center.y + 2 + this.random() * 6, center.z + (this.random() - 0.5) * 4);
-      particle.velocity.set((this.random() - 0.5) * 7, 1 + this.random() * 6, (this.random() - 0.5) * 7);
-      particle.spin = (this.random() - 0.5) * 14;
-      particle.maxLife = 1.4 + this.random() * 1.7;
-    }
+  offset() {
+    if (this.shakeAmount <= 0.001) return 0;
+    return this.shakeAmount * this.shakeAmount * 0.4;
   }
 
   update(dt) {
-    for (let i = this.live.length - 1; i >= 0; i -= 1) {
-      const particle = this.live[i];
-      particle.life += dt;
-      if (particle.life >= particle.maxLife) {
-        particle.mesh.visible = false;
-        this.pool.push(particle);
-        this.live.splice(i, 1);
+    this.shakeAmount = Math.max(0, this.shakeAmount - dt * 1.6);
+    this.dummy.rotation.set(0, 0, 0);
+    for (let i = 0; i < POOL; i += 1) {
+      const p = this.particles[i];
+      if (!p.alive) {
+        this.dummy.position.set(0, -999, 0);
+        this.dummy.scale.setScalar(0);
+        this.dummy.updateMatrix();
+        this.mesh.setMatrixAt(i, this.dummy.matrix);
         continue;
       }
-      particle.velocity.y -= 15 * dt;
-      particle.mesh.position.addScaledVector(particle.velocity, dt);
-      particle.mesh.rotation.x += particle.spin * dt;
-      particle.mesh.rotation.y += particle.spin * 0.7 * dt;
-      const fade = 1 - particle.life / particle.maxLife;
-      particle.mesh.material.opacity = Math.min(1, fade * 2);
-      particle.mesh.scale.multiplyScalar(1 - dt * 0.35);
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.alive = false;
+        this.dummy.scale.setScalar(0);
+        this.dummy.position.set(0, -999, 0);
+        this.dummy.updateMatrix();
+        this.mesh.setMatrixAt(i, this.dummy.matrix);
+        continue;
+      }
+      p.vy -= 19 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      const fade = Math.max(0, p.life / p.span);
+      this.dummy.position.set(p.x, p.y, p.z);
+      this.dummy.scale.setScalar(p.size * (0.5 + fade * 0.7));
+      this.dummy.rotation.y = p.life * 4;
+      this.dummy.updateMatrix();
+      this.mesh.setMatrixAt(i, this.dummy.matrix);
+      this.colours[i * 3] = p.r * fade;
+      this.colours[i * 3 + 1] = p.g * fade;
+      this.colours[i * 3 + 2] = p.b * fade;
     }
-  }
-
-  clear() {
-    for (const particle of this.live) {
-      particle.mesh.visible = false;
-      this.pool.push(particle);
-    }
-    this.live.length = 0;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor.needsUpdate = true;
   }
 }

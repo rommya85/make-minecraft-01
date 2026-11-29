@@ -1,124 +1,131 @@
-// The twist made visible: one enormous lava sheet under the island. It climbs one block
-// every fifteen seconds, eats every block it touches, glows harder before each rise and
-// shakes the camera when it moves.
+// Ember Spire — the twist. One job: the ember sea itself. A molten plane that
+// climbs one block every fifteen seconds, warning for three, swallowing every
+// block it touches and telling the game when it rises or reaches the Beacon.
 import * as THREE from 'three';
-import { buildLavaTexture } from './atlas.js';
-import { LAVA } from './settings.js';
-import { seeded } from './rng.js';
+import { SEA } from './tuning.js';
+import { paintLava } from './paint.js';
 
-export class LavaSea {
-  constructor(scene, island, effects, sound) {
+export class EmberSea {
+  constructor(scene, island, handlers = {}) {
     this.island = island;
-    this.effects = effects;
-    this.sound = sound;
-    this.random = seeded(4242);
-    this.level = LAVA.startY;
-    this.clock = 0;
-    this.warned = false;
-    this.shake = 0;
-    this.sizzleClock = 0;
-    this.texture = buildLavaTexture();
-    this.material = new THREE.MeshBasicMaterial({
-      map: this.texture,
-      color: 0xffffff,
-      fog: true,
-    });
-    this.plane = new THREE.Mesh(new THREE.PlaneGeometry(560, 560), this.material);
-    this.plane.rotation.x = -Math.PI / 2;
-    this.plane.position.y = this.level + LAVA.surfaceLift;
-    this.plane.renderOrder = -1;
-    scene.add(this.plane);
+    this.onRise = handlers.onRise ?? (() => {});
+    this.onWarn = handlers.onWarn ?? (() => {});
+    this.onDevour = handlers.onDevour ?? (() => {});
+    this.onBeaconLost = handlers.onBeaconLost ?? (() => {});
 
-    this.glow = new THREE.PointLight(0xff7330, 2.2, 130, 1.7);
-    this.glow.position.set(0, this.level + 5, 0);
+    this.level = SEA.TOP;
+    this.elapsed = 0;
+    this.nextAt = SEA.EVERY;
+    this.warned = false;
+    this.time = 0;
+
+    this.texture = paintLava();
+    this.surface = new THREE.Mesh(
+      new THREE.PlaneGeometry(SEA.SPAN, SEA.SPAN),
+      new THREE.MeshBasicMaterial({ map: this.texture, fog: true }),
+    );
+    this.surface.rotation.x = -Math.PI / 2;
+    this.surface.position.y = SEA.TOP;
+    this.surface.name = 'ember-sea';
+    scene.add(this.surface);
+
+    this.glowTexture = this.texture.clone();
+    this.glowTexture.needsUpdate = true;
+    this.glowTexture.repeat.set(12, 12);
+    this.glow = new THREE.Mesh(
+      new THREE.PlaneGeometry(SEA.SPAN * 1.3, SEA.SPAN * 1.3),
+      new THREE.MeshBasicMaterial({
+        map: this.glowTexture,
+        transparent: true,
+        opacity: 0.4,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    this.glow.rotation.x = -Math.PI / 2;
+    this.glow.position.y = SEA.TOP + 0.05;
     scene.add(this.glow);
-    this.targetY = this.plane.position.y;
+
+    this.light = new THREE.PointLight(0xff6a1c, 2.2, 95, 1.4);
+    this.light.position.set(0, SEA.TOP + 4, 0);
+    scene.add(this.light);
   }
 
-  reset() {
-    this.level = LAVA.startY;
-    this.clock = 0;
-    this.warned = false;
-    this.shake = 0;
-    this.targetY = this.level + LAVA.surfaceLift;
-    this.plane.position.y = this.targetY;
-    this.glow.position.y = this.level + 5;
-  }
-
-  /** Seconds until the next block of lava arrives. */
-  secondsToRise() {
-    return LAVA.riseEvery - this.clock;
+  get untilRise() {
+    return Math.max(0, this.nextAt - this.elapsed);
   }
 
   get warning() {
-    return this.secondsToRise() <= LAVA.warning;
+    return this.untilRise <= SEA.WARN;
   }
 
-  /** Advance the rise clock. Returns true on the frame the sea climbs a block. */
-  update(dt, playing) {
-    this.texture.offset.x = (this.texture.offset.x + dt * 0.012) % 1;
-    this.texture.offset.y = (this.texture.offset.y + dt * 0.006) % 1;
-    this.plane.position.y += (this.targetY - this.plane.position.y) * Math.min(1, dt * 3.2);
-    this.plane.material.color.setHSL(0.052, 0.88, 0.57 + Math.sin(performance.now() * 0.0012) * 0.04);
-    this.glow.position.y = this.plane.position.y + 4;
-    this.glow.intensity = this.warning ? 3.6 + Math.sin(performance.now() * 0.012) * 0.9 : 2.5;
+  attach(island) {
+    this.island = island;
+    this.reset();
+  }
 
-    if (!playing) return false;
+  reset() {
+    this.level = SEA.TOP;
+    this.elapsed = 0;
+    this.nextAt = SEA.EVERY;
+    this.warned = false;
+    this.sync();
+  }
 
-    if (!this.warned && this.secondsToRise() <= LAVA.warning) {
+  sync() {
+    this.surface.position.y = this.level;
+    this.glow.position.y = this.level + 0.05;
+    this.light.position.y = this.level + 4;
+  }
+
+  /** Test hook and the beacon-loss check share this absolute setter. */
+  setLevel(level) {
+    this.level = Math.max(SEA.TOP, Math.floor(level));
+    this.sync();
+    const eaten = this.island.devour(this.level);
+    if (eaten.length) this.onDevour(eaten);
+    if (this.level >= SEA.BEACON_Y && !this.island.beaconLit) this.onBeaconLost();
+  }
+
+  consumeHere() {
+    const eaten = this.island.devour(this.level);
+    if (eaten.length) this.onDevour(eaten);
+    if (this.level >= SEA.BEACON_Y && !this.island.beaconLit) this.onBeaconLost();
+  }
+
+  update(dt) {
+    this.time += dt;
+    this.elapsed += dt;
+
+    if (this.warning && !this.warned) {
       this.warned = true;
-      this.sound.riseWarning();
+      this.onWarn();
     }
-
-    this.clock += dt;
-    let climbed = false;
-    while (this.clock >= LAVA.riseEvery) {
-      this.clock -= LAVA.riseEvery;
+    if (this.elapsed >= this.nextAt) {
+      this.nextAt += SEA.EVERY;
+      this.level += SEA.STEP;
       this.warned = false;
-      this.rise();
-      climbed = true;
+      this.sync();
+      this.consumeHere();
+      this.onRise(this.level);
     }
 
-    // A thin rain of embers off the lava's edge when it is close to the island.
-    this.sizzleClock += dt;
-    if (this.sizzleClock > 0.5 && this.level > 0) {
-      this.sizzleClock = 0;
-      const angle = this.random() * Math.PI * 2;
-      const radius = 8 + this.random() * 18;
-      this.effects.sizzle([[Math.cos(angle) * radius, this.level, Math.sin(angle) * radius]], 2);
-    }
-    return climbed;
+    this.texture.offset.x = (this.time * 0.013) % 1;
+    this.texture.offset.y = (this.time * 0.007) % 1;
+    this.glowTexture.offset.x = (this.time * 0.021) % 1;
+    this.glowTexture.offset.y = (-this.time * 0.015) % 1;
+
+    const pulse = this.warning
+      ? 0.5 + Math.sin(this.time * 10) * 0.22
+      : 0.45;
+    this.glow.material.opacity = pulse * 0.8;
+    this.light.intensity = 1.8 + pulse * 1.8;
   }
 
-  /** Raise the sea one block and let it consume the island's new waterline. */
-  rise() {
-    this.level += 1;
-    this.targetY = this.level + LAVA.surfaceLift;
-    this.shake = 1;
-    const eaten = this.island.swallowBelow(this.level);
-    if (eaten.length > 0) {
-      const sample = [];
-      for (let i = 0; i < Math.min(34, eaten.length); i += 1) {
-        sample.push(eaten[Math.floor(this.random() * eaten.length)]);
-      }
-      this.effects.sizzle(sample, 44);
-    }
-    this.sound.lavaRise();
-    return eaten;
-  }
-
-  /** Test/screenshot hook: jump the sea to an exact level, consuming as it would. */
-  setLevel(level, silent = false) {
-    this.level = Math.max(LAVA.startY, Math.floor(level));
-    this.targetY = this.level + LAVA.surfaceLift;
-    this.plane.position.y = this.targetY;
-    if (!silent) this.island.swallowBelow(this.level);
-    this.shake = silent ? 0 : 0.6;
-    return this.island.dirty;
-  }
-
-  /** 0..1, how close the lava is to the beacon platform. */
-  threat() {
-    return Math.min(1, Math.max(0, (this.level - LAVA.startY) / (LAVA.beaconY - LAVA.startY)));
+  /** How far below the player the sea is, for the rumble mix. */
+  closeness(feetY) {
+    const gap = Math.max(0, feetY - this.level);
+    return Math.max(0.12, Math.min(1, 1 - gap / 26));
   }
 }

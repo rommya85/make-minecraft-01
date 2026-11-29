@@ -1,178 +1,148 @@
-// The game's voice: HUD panels, hotbar, hearts, mining ring, toasts and the title, pause,
-// win and lose cards. Sessions tell it what changed; it only writes the DOM and shows one
-// card at a time.
-import { BLOCKS, GOAL, HOTBAR, MAX_HEARTS } from './settings.js';
+// Ember Spire — the HUD and the four cards. One job: read a small snapshot of
+// the game and write it to the page: objective and ore count, the ember sea's
+// level and its countdown, timer and score, the belt, the dig ring, and the
+// title, pause, win and lose screens.
+import { BLOCK_LOOK, GOAL_ORE, HOTBAR, SEA } from './tuning.js';
 
-const pad = (value) => String(value).padStart(2, '0');
-
-export function clockText(seconds) {
+const CLOCK = (seconds) => {
   const whole = Math.max(0, Math.floor(seconds));
-  return `${pad(Math.floor(whole / 60))}:${pad(whole % 60)}`;
-}
+  return `${String(Math.floor(whole / 60)).padStart(2, '0')}:${String(whole % 60).padStart(2, '0')}`;
+};
 
-function scoreRows(summary) {
-  return [
-    ['Highest ground', `×${summary.height} → ${summary.heightScore}`],
-    ['Ember Ore', `${summary.ore} → ${summary.emberScore}`],
-    ['Blocks placed', `${summary.placed} → ${summary.placeScore}`],
-    ['Survived', `${clockText(summary.time)} → ${summary.timeScore}`],
-    ['Beacon bonus', summary.won ? `${summary.bonus}` : '—'],
-  ];
-}
-
-function fillSheet(table, summary) {
-  const rows = scoreRows(summary).map(([label, value]) => `<tr><td>${label}</td><td>${value}</td></tr>`).join('');
-  table.innerHTML = `${rows}<tr class="total"><td>Total</td><td>${summary.total} pts</td></tr>`;
-}
-
-export class Interface {
-  constructor(callbacks = {}) {
-    this.callbacks = callbacks;
-    this.hud = document.getElementById('hud');
-    this.overlay = document.getElementById('overlay');
-    this.cards = {
-      title: document.getElementById('titleCard'),
-      pause: document.getElementById('pauseCard'),
-      win: document.getElementById('winCard'),
-      lose: document.getElementById('loseCard'),
-    };
-    this.oreCount = document.getElementById('oreCount');
-    this.orePips = document.getElementById('orePips');
-    this.lavaPanel = document.getElementById('lavaPanel');
-    this.lavaLevel = document.getElementById('lavaLevel');
-    this.riseIn = document.getElementById('riseIn');
-    this.lavaFill = document.getElementById('lavaFill');
-    this.clock = document.getElementById('clock');
-    this.scoreLine = document.getElementById('scoreLine');
+export class Hud {
+  constructor() {
+    this.root = document.getElementById('hud');
+    this.goal = document.getElementById('goal');
+    this.sea = document.getElementById('sea-panel');
+    this.seaBar = document.getElementById('sea-bar');
+    this.seaText = document.getElementById('sea-text');
+    this.scorePanel = document.getElementById('score-panel');
     this.hearts = document.getElementById('hearts');
-    this.hotbar = document.getElementById('hotbar');
-    this.mineRing = document.getElementById('mineRing');
-    this.toastEl = document.getElementById('toast');
-    this.winSheet = document.getElementById('winSheet');
-    this.loseSheet = document.getElementById('loseSheet');
-    this.loseTitle = document.getElementById('loseTitle');
-    this.loseReason = document.getElementById('loseReason');
-    this.winSub = document.getElementById('winSub');
+    this.belt = document.getElementById('belt');
+    this.dig = document.getElementById('dig-ring');
+    this.noteBox = document.getElementById('note');
+    this.start = document.getElementById('startButton');
+    this.title = document.getElementById('title-screen');
+    this.pause = document.getElementById('pause-screen');
+    this.win = document.getElementById('winCard');
+    this.lose = document.getElementById('loseCard');
+    this.winScore = document.getElementById('win-score');
+    this.winDetail = document.getElementById('win-detail');
+    this.loseTitle = document.getElementById('lose-title');
+    this.loseScore = document.getElementById('lose-score');
+    this.loseDetail = document.getElementById('lose-detail');
     this.slots = [];
-    this.toastTimer = 0;
     this.cache = {};
+    this.noteLeft = 0;
+    this.drawBelt();
+    this.drawHearts();
+  }
 
-    for (let i = 0; i < GOAL.ember; i += 1) this.orePips.appendChild(document.createElement('i'));
-    this.buildHotbar();
-    this.hearts.textContent = '♥ '.repeat(MAX_HEARTS).trim();
-
-    document.getElementById('startButton').addEventListener('click', () => callbacks.onStart?.());
-    document.getElementById('resumeButton').addEventListener('click', () => callbacks.onResume?.());
-    document.getElementById('againButton').addEventListener('click', () => callbacks.onStart?.());
-    document.getElementById('retryButton').addEventListener('click', () => callbacks.onStart?.());
-    // Clicking the backdrop of a screen also starts or resumes, as the hint promises.
-    this.overlay.addEventListener('click', (event) => {
-      if (event.target.closest('button')) return;
-      if (!this.cards.pause.hidden) callbacks.onResume?.();
-      else if (!this.cards.title.hidden || !this.cards.win.hidden || !this.cards.lose.hidden) callbacks.onStart?.();
+  drawBelt() {
+    this.belt.textContent = '';
+    HOTBAR.forEach((id, index) => {
+      const look = BLOCK_LOOK[id];
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      slot.title = look.name;
+      const swatch = document.createElement('i');
+      swatch.className = 'sw';
+      swatch.style.background = look.colour;
+      const name = document.createElement('span');
+      name.className = 'nm';
+      name.textContent = look.name;
+      const key = document.createElement('span');
+      key.className = 'no';
+      key.textContent = String(index + 1);
+      const count = document.createElement('span');
+      count.className = 'ct';
+      slot.append(swatch, name, key, count);
+      this.belt.appendChild(slot);
+      this.slots.push({ slot, count });
     });
   }
 
-  buildHotbar() {
-    for (let i = 0; i < HOTBAR.length; i += 1) {
-      const id = HOTBAR[i];
-      const slot = document.createElement('div');
-      slot.className = 'slot';
-      slot.innerHTML = `<span class="key">${i + 1}</span><span class="swatch"></span><span class="count">0</span><span class="name">${BLOCKS[id].label}</span>`;
-      slot.querySelector('.swatch').style.background = `linear-gradient(155deg, ${BLOCKS[id].color}, rgba(0,0,0,.45))`;
-      this.hotbar.appendChild(slot);
-      this.slots.push({ element: slot, count: slot.querySelector('.count') });
+  drawHearts() {
+    this.hearts.textContent = '';
+    for (let i = 0; i < 3; i += 1) {
+      const heart = document.createElement('span');
+      heart.className = 'heart';
+      heart.textContent = '♥';
+      this.hearts.appendChild(heart);
     }
   }
 
-  /** Show one screen: title, pause, win, lose, or none while playing. */
-  showScreen(screen) {
-    const playing = screen === 'play';
-    this.overlay.classList.toggle('off', playing);
-    this.hud.classList.toggle('off', screen === 'title');
-    for (const [name, card] of Object.entries(this.cards)) card.hidden = name !== screen;
+  /** Show exactly one overlay, or none while playing. */
+  setMode(mode) {
+    const map = { title: this.title, paused: this.pause, won: this.win, lost: this.lose };
+    for (const [name, card] of Object.entries(map)) card.hidden = name !== mode;
+    this.root.classList.toggle('off', mode === 'title');
+    document.body.dataset.mode = mode;
   }
 
-  /** Place one card at the side so the island stays visible, used for screenshots. */
-  layoutCard(name, enabled) {
-    this.overlay.classList.toggle('cinematic', enabled);
-    for (const [key, card] of Object.entries(this.cards)) card.classList.toggle('cinematic', enabled && key === name);
+  note(text, seconds = 2.4) {
+    this.noteBox.textContent = text;
+    this.noteLeft = seconds;
   }
 
-  update(view) {
-    if (view.time !== undefined) this.setText('clock', clockText(view.time));
-    if (view.score !== undefined) this.setText('score', `${view.score} pts`);
-    if (view.ore !== undefined) this.setText('ore', String(view.ore));
-    if (view.level !== undefined) this.setText('lava', `y ${view.level > 0 ? '+' : ''}${view.level}`);
-    if (view.rise !== undefined) {
-      const seconds = Math.max(0, Math.ceil(view.rise));
-      this.setText('rise', view.warning ? `LAVA RISES IN ${seconds}` : `rises in ${seconds}s`);
+  update(dt, view) {
+    if (this.noteLeft > 0) {
+      this.noteLeft -= dt;
+      if (this.noteLeft <= 0) this.noteBox.textContent = '';
     }
-    if (view.warning !== undefined) this.lavaPanel.classList.toggle('warn', view.warning);
-    if (view.fill !== undefined) this.lavaFill.style.width = `${Math.max(0, Math.min(100, view.fill))}%`;
-    if (view.ore !== undefined) {
-      [...this.orePips.children].forEach((pip, index) => pip.classList.toggle('full', index < view.ore));
-    }
-    if (view.slot !== undefined) {
-      this.slots.forEach((slot, index) => slot.element.classList.toggle('sel', index === view.slot));
-    }
-    if (view.stock) {
-      this.slots.forEach((slot, index) => {
-        const count = view.stock[HOTBAR[index]] ?? 0;
-        if (this.cache[`stock${index}`] !== count) {
-          slot.count.textContent = String(count);
-          this.cache[`stock${index}`] = count;
-        }
-      });
-    }
-    if (view.mining !== undefined) {
-      const percent = Math.round(view.mining * 100);
-      if (this.cache.mining !== percent) {
-        this.mineRing.style.setProperty('--p', String(percent));
-        this.mineRing.classList.toggle('on', percent > 0);
-        this.cache.mining = percent;
-      }
-    }
-    if (view.hearts !== undefined) {
-      this.hearts.textContent = `${'♥ '.repeat(view.hearts)}${'♡ '.repeat(MAX_HEARTS - view.hearts)}`.trim();
-    }
-  }
 
-  setText(key, value) {
-    if (this.cache[key] === value) return;
-    this.cache[key] = value;
-    if (key === 'clock') this.clock.textContent = value;
-    else if (key === 'score') this.scoreLine.textContent = value;
-    else if (key === 'ore') this.oreCount.textContent = value;
-    else if (key === 'lava') this.lavaLevel.textContent = value;
-    else if (key === 'rise') this.riseIn.textContent = value;
-  }
+    const oreLine = `Ember Ore <b>${view.ore}/${GOAL_ORE}</b>`;
+    const beaconLine = view.beaconLit
+      ? '<b class="lit">Beacon lit</b>'
+      : 'Summit Beacon <b>unlit</b>';
+    const goalLine = `Outbuild the ember sea · ${oreLine} · ${beaconLine}`;
+    if (this.cache.goal !== goalLine) {
+      this.goal.innerHTML = goalLine;
+      this.cache.goal = goalLine;
+    }
 
-  toast(text, seconds = 2.6) {
-    this.toastEl.textContent = text;
-    this.toastEl.classList.add('on');
-    window.clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('on'), seconds * 1000);
-  }
+    const warning = view.untilRise <= SEA.WARN;
+    const riseLine = warning
+      ? `EMBER SEA RISES IN ${Math.ceil(view.untilRise)}…`
+      : `EMBER SEA at y ${view.level} · rises in ${Math.ceil(view.untilRise)}s`;
+    if (this.cache.sea !== riseLine) {
+      this.seaText.textContent = riseLine;
+      this.cache.sea = riseLine;
+    }
+    this.sea.classList.toggle('alarm', warning);
+    const progress = Math.max(0, Math.min(1, 1 - view.untilRise / SEA.EVERY));
+    this.seaBar.style.width = `${(progress * 100).toFixed(1)}%`;
 
-  showWin(summary) {
-    fillSheet(this.winSheet, summary);
-    this.winSub.textContent = `Beacon lit in ${clockText(summary.time)} · ${summary.ore} ember cut from a drowning island.`;
-    this.showScreen('win');
-  }
+    const clockLine = `${CLOCK(view.time)} · ${view.score} pts`;
+    if (this.cache.score !== clockLine) {
+      this.scorePanel.innerHTML = `<span class="big">${view.score}</span><br>${CLOCK(view.time)} survived`;
+      this.cache.score = clockLine;
+    }
 
-  showLose(reason, summary) {
-    if (reason === 'beacon') {
-      this.loseTitle.textContent = 'THE BEACON IS DROWNED';
-      this.loseReason.textContent = 'The lava reached the summit platform before the Beacon was lit.';
-    } else if (reason === 'fall') {
-      this.loseTitle.textContent = 'LOST TO THE VOID';
-      this.loseReason.textContent = 'You fell past the island into the ember sea.';
+    HOTBAR.forEach((id, index) => {
+      const entry = this.slots[index];
+      const count = view.stock[id] ?? 0;
+      if (entry.count.textContent !== String(count)) entry.count.textContent = String(count);
+      entry.slot.classList.toggle('sel', index === view.selected);
+      entry.slot.classList.toggle('empty', count <= 0);
+    });
+
+    if (view.dig > 0) {
+      this.dig.style.display = 'block';
+      this.dig.style.setProperty('--p', `${Math.round(view.dig * 100)}%`);
     } else {
-      this.loseTitle.textContent = 'THE LAVA TOOK YOU';
-      this.loseReason.textContent = 'You touched the rising sea. Should have built higher.';
+      this.dig.style.display = 'none';
     }
-    fillSheet(this.loseSheet, summary);
-    this.showScreen('lose');
+  }
+
+  showWin(score, rows) {
+    this.winScore.textContent = `${score} pts`;
+    this.winDetail.innerHTML = rows.map(([label, value]) => `<span>${label}</span><b>${value}</b>`).join('<br>');
+  }
+
+  showLose(reason, score, rows) {
+    this.loseTitle.textContent = reason;
+    this.loseScore.textContent = `${score} pts`;
+    this.loseDetail.innerHTML = rows.map(([label, value]) => `<span>${label}</span><b>${value}</b>`).join('<br>');
   }
 }

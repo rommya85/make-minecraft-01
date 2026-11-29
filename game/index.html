@@ -3,226 +3,164 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ember Spire — mine the island, outbuild the lava, light the Beacon</title>
+<title>Ember Spire — Mine the island. Outbuild the sea. Light the Beacon.</title>
 <link rel="icon" href="data:,">
 <style>
-  :root {
-    --ink: #f7ead8;
-    --muted: #b9a58f;
-    --ember: #ff9b3d;
-    --ember-hot: #ffd27a;
-    --panel: rgba(18, 13, 20, 0.78);
-    --line: rgba(255, 176, 96, 0.34);
-  }
+  :root { --ember: #ffb03a; --hot: #ff6a18; --gold: #ffd27a; --ink: #160d09; --paper: #f5e5c8;
+    --panel-blur: 3px; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #120d16; color: var(--ink); }
-  body { font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; user-select: none; }
-  #stage { position: fixed; inset: 0; }
-  #view { width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink);
+    font-family: "Trebuchet MS", system-ui, "Segoe UI", sans-serif; color: #fff; }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
+  .panel { background: linear-gradient(180deg, rgba(24, 13, 9, .76), rgba(11, 6, 4, .64));
+    border: 1px solid rgba(255, 176, 58, .36); border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255, 216, 156, .1);
+    backdrop-filter: blur(var(--panel-blur)); }
+  #hud { position: fixed; inset: 0; pointer-events: none; user-select: none;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, .9); transition: opacity .25s; }
+  #hud.off { opacity: 0; }
+  #goal { position: absolute; top: 14px; left: 14px; max-width: 380px; padding: 9px 13px;
+    font-size: 13px; line-height: 1.55; color: #efdcc0; }
+  #goal b { color: var(--ember); font-weight: 800; }
+  #goal b.lit { color: var(--gold); }
+  #sea-panel { position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    width: 320px; padding: 8px 14px 10px; text-align: center; font-size: 12.5px; color: #ffd9a8; }
+  #sea-panel.alarm { border-color: rgba(255, 96, 16, .95); color: #ffc27a;
+    animation: throb .55s ease-in-out infinite alternate; }
+  @keyframes throb { from { box-shadow: 0 0 0 rgba(255, 90, 0, 0); } to { box-shadow: 0 0 26px rgba(255, 110, 20, .6); } }
+  #sea-bar { height: 7px; margin-top: 6px; width: 0; border-radius: 4px;
+    background: linear-gradient(90deg, #ff4a00, #ffc04a); transition: width .12s linear; }
+  #sea-track { height: 7px; border-radius: 4px; overflow: hidden; background: rgba(255, 255, 255, .15); }
+  #score-panel { position: absolute; top: 14px; right: 14px; padding: 8px 14px; text-align: right;
+    font-size: 12px; color: #e8d6bb; line-height: 1.6; }
+  #score-panel .big { font-size: 22px; font-weight: 800; color: var(--gold); letter-spacing: .5px; }
+  #hearts { position: absolute; bottom: 78px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 5px; font-size: 19px; color: #ff5f52; }
+  #belt { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; }
+  .slot { position: relative; width: 58px; height: 58px; padding-top: 5px; overflow: hidden;
+    border: 2px solid rgba(255, 255, 255, .28); border-radius: 7px;
+    background: rgba(12, 8, 6, .7); display: flex; flex-direction: column; align-items: center;
+    font-size: 9.5px; color: #f2dfc2; transition: transform .1s; }
+  .slot .sw { width: 25px; height: 25px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, .35);
+    margin-bottom: 2px; box-shadow: inset 0 -7px 0 rgba(0, 0, 0, .2); }
+  .slot .nm { white-space: nowrap; letter-spacing: .2px; }
+  .slot .no { position: absolute; left: 5px; top: 2px; font-size: 10px; color: #bda88c; }
+  .slot .ct { position: absolute; right: 5px; bottom: 2px; font-size: 12px; font-weight: 800; }
+  .slot.sel { border-color: var(--ember); background: rgba(50, 26, 11, .84);
+    box-shadow: 0 0 14px rgba(255, 176, 58, .6); transform: translateY(-3px); }
+  .slot.empty { opacity: .45; }
+  #reticle { position: absolute; top: 50%; left: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; opacity: .85; }
+  #reticle::before, #reticle::after { content: ''; position: absolute; background: #fff; box-shadow: 0 0 3px rgba(0,0,0,.8); }
+  #reticle::before { left: 8px; top: 0; width: 2px; height: 18px; }
+  #reticle::after { top: 8px; left: 0; width: 18px; height: 2px; }
+  #dig-ring { position: absolute; top: 50%; left: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px;
+    border-radius: 50%; display: none; --p: 0%;
+    background: conic-gradient(var(--ember) var(--p), transparent 0);
+    -webkit-mask: radial-gradient(circle, transparent 57%, #000 59%);
+    mask: radial-gradient(circle, transparent 57%, #000 59%); }
+  #note { position: absolute; top: 72px; left: 50%; transform: translateX(-50%);
+    max-width: 560px; text-align: center; font-size: 15px; font-weight: 700; color: var(--gold);
+    transition: opacity .2s; }
 
-  #hud { position: absolute; inset: 0; pointer-events: none; }
-  #hud.off { display: none; }
-  .panel {
-    position: absolute; background: var(--panel); border: 1px solid var(--line);
-    border-radius: 10px; padding: 9px 13px; box-shadow: 0 6px 22px rgba(0,0,0,.32);
-    backdrop-filter: blur(6px);
-  }
-  .label { font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
-  .big { font-size: 19px; font-weight: 700; letter-spacing: .04em; }
-
-  #objective { top: 16px; left: 16px; min-width: 264px; }
-  #objective .goal { font-size: 14px; margin: 4px 0 7px; color: var(--ink); }
-  #objective .goal b { color: var(--ember-hot); }
-  #orePips { display: flex; gap: 5px; }
-  #orePips i {
-    width: 13px; height: 13px; transform: rotate(45deg); border-radius: 2px;
-    border: 1px solid rgba(255, 190, 120, .45); background: rgba(255,255,255,.05);
-  }
-  #orePips i.full { background: linear-gradient(135deg, #ffd27a, #ff6a2a); border-color: #ffd27a; box-shadow: 0 0 9px rgba(255, 138, 50, .9); }
-
-  #lavaPanel { top: 16px; left: 50%; transform: translateX(-50%); width: 292px; text-align: center; }
-  #lavaPanel.warn { border-color: #ff6a45; animation: throb .7s infinite alternate; }
-  @keyframes throb { from { box-shadow: 0 0 0 rgba(255,80,40,0); } to { box-shadow: 0 0 26px rgba(255,80,40,.55); } }
-  #lavaRow { display: flex; justify-content: space-between; align-items: baseline; margin: 3px 0 6px; }
-  #lavaLevel { color: var(--ember-hot); font-size: 20px; font-weight: 800; letter-spacing: .05em; }
-  #riseIn { font-size: 12px; color: var(--muted); }
-  #lavaBar { height: 7px; border-radius: 5px; background: rgba(255,255,255,.09); overflow: hidden; }
-  #lavaFill { height: 100%; width: 0%; background: linear-gradient(90deg, #ff5a22, #ffc14d); transition: width .14s linear; }
-
-  #stats { top: 16px; right: 16px; text-align: right; min-width: 150px; }
-  #stats #clock { font-variant-numeric: tabular-nums; }
-  #scoreLine { color: var(--ember); font-size: 13px; margin-top: 3px; }
-
-  #hearts { position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%); font-size: 24px; letter-spacing: 8px; color: #ff7a6e; text-shadow: 0 2px 8px rgba(0,0,0,.7); }
-  #hotbar { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 7px; pointer-events: none; }
-  .slot {
-    position: relative; width: 58px; height: 58px; border-radius: 9px;
-    border: 1px solid rgba(255,255,255,.16); background: rgba(12, 9, 15, .8);
-    box-shadow: inset 0 0 18px rgba(0,0,0,.6); transition: transform .1s, border-color .1s;
-  }
-  .slot.sel { border-color: var(--ember-hot); transform: translateY(-4px); box-shadow: 0 0 18px rgba(255,160,60,.45), inset 0 0 18px rgba(0,0,0,.5); }
-  .slot .swatch { position: absolute; inset: 12px; border-radius: 4px; border: 1px solid rgba(0,0,0,.35); box-shadow: inset 0 3px 0 rgba(255,255,255,.22), inset 0 -4px 0 rgba(0,0,0,.25); }
-  .slot .key { position: absolute; top: 3px; left: 5px; font-size: 9px; color: var(--muted); }
-  .slot .count { position: absolute; bottom: 2px; right: 5px; font-size: 12px; font-weight: 700; text-shadow: 0 1px 3px #000; }
-  .slot .name { display: none; }
-
-  #crosshair { position: absolute; top: 50%; left: 50%; width: 0; height: 0; }
-  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255,250,240,.92); box-shadow: 0 0 4px rgba(0,0,0,.8); }
-  #crosshair::before { width: 2px; height: 14px; left: -1px; top: -7px; }
-  #crosshair::after { width: 14px; height: 2px; left: -7px; top: -1px; }
-  #mineRing {
-    --p: 0;
-    position: absolute; left: -23px; top: -23px; width: 46px; height: 46px; border-radius: 50%;
-    background: conic-gradient(#ffd27a calc(var(--p) * 1%), rgba(255,255,255,.13) 0);
-    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 4px));
-    mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 4px));
-    opacity: 0;
-  }
-  #mineRing.on { opacity: 1; }
-
-  #toast {
-    position: absolute; top: 118px; left: 50%; transform: translateX(-50%);
-    background: rgba(18,13,20,.82); border: 1px solid var(--line); border-radius: 999px;
-    padding: 6px 16px; font-size: 13px; opacity: 0; transition: opacity .2s;
-  }
-  #toast.on { opacity: 1; }
-
-  #overlay {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: radial-gradient(ellipse at 50% 62%, rgba(24,15,24,.05), rgba(10,7,14,.62) 78%);
-    pointer-events: auto;
-  }
-  #overlay.off { display: none; }
-  #overlay.cinematic { background: linear-gradient(90deg, rgba(8,6,12,.8) 0%, rgba(8,6,12,.3) 48%, rgba(8,6,12,0) 74%); }
-  .card.cinematic {
-    position: absolute; left: 34px; bottom: 32px; width: min(566px, calc(100% - 60px));
-    padding: 24px 28px 22px; text-align: left;
-  }
-  .card.cinematic h1 { font-size: 54px; }
-  .card.cinematic h2 { font-size: 38px; }
-  .card.cinematic .mission, .card.cinematic .controls, .card.cinematic .scoreSheet { justify-content: flex-start; margin-left: 0; margin-right: 0; }
-  .card.cinematic .controls { font-size: 12px; gap: 5px 18px; margin-bottom: 16px; }
-  .card.cinematic .twist { font-size: 12.5px; margin-bottom: 16px; }
-  .card.cinematic .hint { margin-top: 9px; }
-  .card {
-    width: min(680px, calc(100% - 48px)); padding: 30px 34px 26px; text-align: center;
-    background: linear-gradient(160deg, rgba(28,20,30,.92), rgba(16,11,20,.95));
-    border: 1px solid var(--line); border-radius: 16px;
-    box-shadow: 0 26px 70px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,224,180,.12);
-  }
-  .eyebrow { font-size: 11px; letter-spacing: .34em; text-transform: uppercase; color: var(--ember); }
-  h1 { margin: 8px 0 2px; font-size: clamp(40px, 7vw, 70px); letter-spacing: .09em; line-height: .96; text-shadow: 0 4px 28px rgba(255,120,40,.35); }
-  h2 { margin: 6px 0 4px; font-size: clamp(30px, 5vw, 48px); letter-spacing: .06em; }
-  .sub { color: var(--muted); font-size: 15px; font-style: italic; margin-bottom: 18px; }
-  .mission { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 0 0 18px; }
-  .chip { font-size: 12px; color: #ffe6c2; border: 1px solid rgba(255,180,100,.35); background: rgba(255,150,60,.09); border-radius: 999px; padding: 5px 12px; }
-  .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 22px; text-align: left; margin: 0 auto 20px; max-width: 540px; font-size: 12.5px; color: var(--muted); }
-  .controls b { color: var(--ink); font-weight: 700; }
-  .twist { margin: 0 auto 20px; max-width: 540px; font-size: 13px; color: #ffcfa0; line-height: 1.5; }
-  .twist b { color: var(--ember-hot); }
-  button {
-    font: inherit; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 13px;
-    color: #241308; background: linear-gradient(180deg, #ffd585, #ff9638);
-    border: 0; border-radius: 9px; padding: 12px 30px; cursor: pointer;
-    box-shadow: 0 8px 22px rgba(255,120,40,.3);
-  }
-  button:hover { filter: brightness(1.08); }
-  .hint { margin-top: 12px; font-size: 11px; color: var(--muted); letter-spacing: .05em; }
-  .scoreSheet { margin: 16px auto 6px; max-width: 380px; border-collapse: collapse; width: 100%; font-size: 13px; }
-  .scoreSheet td { padding: 5px 4px; border-bottom: 1px dashed rgba(255,255,255,.1); }
-  .scoreSheet td:last-child { text-align: right; color: var(--ember-hot); font-variant-numeric: tabular-nums; }
-  .scoreSheet tr.total td { border-bottom: 0; font-size: 17px; font-weight: 800; color: var(--ink); padding-top: 9px; }
-  .reason { font-size: 15px; color: #ffb59b; margin: 6px 0 4px; }
-  [hidden] { display: none !important; }
-  #versionTag { position: absolute; right: 14px; bottom: 10px; font-size: 9px; letter-spacing: .14em; color: rgba(255,255,255,.22); }
+  #screens { position: fixed; inset: 0; pointer-events: none; }
+  .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 42%, rgba(10, 6, 4, .18), rgba(9, 5, 3, .74));
+    pointer-events: auto; }
+  .overlay[hidden] { display: none; }
+  .card { max-width: 640px; margin: 16px; padding: 30px 42px 26px; text-align: center; }
+  h1 { margin: 0; font-size: 52px; letter-spacing: 8px; font-weight: 900; color: #ffc75e;
+    text-shadow: 0 0 28px rgba(255, 120, 20, .55), 0 3px 0 #5a2a08; }
+  .tagline { margin: 6px 0 18px; font-size: 16px; font-weight: 500; color: #ffe3b6; }
+  .card p { margin: 9px 0; font-size: 14px; line-height: 1.65; color: #f0dfc6; }
+  .card p b { color: var(--gold); }
+  .rule { height: 1px; margin: 16px 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 176, 58, .6), transparent); }
+  .keys { font-size: 12.5px; color: #cbb69c; line-height: 1.9; }
+  .go { margin-top: 18px; font-size: 17px; font-weight: 800; color: var(--gold);
+    animation: breathe 1.7s ease-in-out infinite alternate; }
+  @keyframes breathe { from { opacity: .58; } to { opacity: 1; } }
+  .score-big { margin: 10px 0 6px; font-size: 36px; font-weight: 900; color: var(--gold); letter-spacing: 1px; }
+  .tally { display: inline-block; text-align: left; font-size: 13px; color: #d9c6aa; line-height: 1.9; }
+  .tally b { color: #ffe2ad; }
+  .tally span { display: inline-block; min-width: 138px; }
+  .tally b { float: right; }
+  .danger { color: #ff9a6a; }
+  #winCard { align-items: flex-end; justify-content: flex-start; padding: 30px 0 34px 30px; }
+  #winCard .card { max-width: 440px; padding: 24px 32px 20px; text-align: left; }
+  #winCard h1 { font-size: 34px; letter-spacing: 3px; line-height: 1.1; }
+  #winCard .rule { margin: 12px 0; }
+  #winCard .go { text-align: center; }
+  #winCard .tally { font-size: 12.5px; }
+  button#startButton { margin-top: 18px; padding: 12px 30px; font: inherit; font-weight: 800;
+    font-size: 16px; letter-spacing: 1.5px; color: #2a1408; cursor: pointer;
+    background: linear-gradient(180deg, #ffd27a, #ff9a2e); border: 0; border-radius: 8px;
+    box-shadow: 0 6px 0 #8a3d06, 0 10px 24px rgba(255, 110, 20, .35); }
+  button#startButton:active { transform: translateY(3px); box-shadow: 0 3px 0 #8a3d06; }
 </style>
 </head>
 <body>
-<div id="stage">
-  <canvas id="view" aria-label="Ember Spire: a voxel island over a rising lava sea"></canvas>
+<canvas id="stage" aria-label="Ember Spire: a voxel island above a rising ember sea"></canvas>
 
-  <div id="hud" class="off">
-    <div class="panel" id="objective">
-      <div class="label">Summit run</div>
-      <div class="goal">Mine <b><span id="oreCount">0</span> / 8</b> Ember Ore · climb the terraces · light the Beacon</div>
-      <div id="orePips"></div>
-    </div>
-
-    <div class="panel" id="lavaPanel">
-      <div class="label">Lava sea</div>
-      <div id="lavaRow"><span id="lavaLevel">y -6</span><span id="riseIn">rises in 15s</span></div>
-      <div id="lavaBar"><div id="lavaFill"></div></div>
-    </div>
-
-    <div class="panel" id="stats">
-      <div class="label">Run</div>
-      <div class="big" id="clock">00:00</div>
-      <div id="scoreLine">0 pts</div>
-    </div>
-
-    <div id="hearts" aria-hidden="true"></div>
-    <div id="hotbar"></div>
-    <div id="crosshair"><div id="mineRing"></div></div>
-    <div id="toast"></div>
-  </div>
-
-  <div id="overlay">
-    <div class="card" id="titleCard">
-      <div class="eyebrow">a voxel survival sprint</div>
-      <h1>EMBER SPIRE</h1>
-      <div class="sub">Mine the island. Outbuild the lava. Light the Beacon.</div>
-      <div class="mission">
-        <span class="chip">⛏ 8 Ember Ore</span>
-        <span class="chip">▲ Lava rises every 15s</span>
-        <span class="chip">✦ Summit Beacon</span>
-      </div>
-      <p class="twist">The sea below climbs one block every fifteen seconds. Flat ground is a countdown:
-        <b>the only safe build goes UP.</b> Cut ember from the deep stone before it drinks the island, then
-        reach the Beacon on the summit and press <b>E</b>.</p>
-      <div class="controls">
-        <span><b>WASD</b> move · <b>Shift</b> sprint</span>
-        <span><b>Space</b> jump</span>
-        <span><b>Drag</b> orbit · <b>Wheel</b> zoom</span>
-        <span><b>Hold LMB</b> mine · <b>RMB / F</b> place</span>
-        <span><b>1–6</b> pick block · <b>E</b> light Beacon</span>
-        <span><b>P</b> pause · <b>R</b> restart · <b>M</b> mute</span>
-      </div>
-      <button id="startButton">Enter the island</button>
-      <div class="hint">A run lasts about six minutes. Click, Space or Enter to begin.</div>
-    </div>
-
-    <div class="card" id="pauseCard" hidden>
-      <div class="eyebrow">held breath</div>
-      <h2>PAUSED</h2>
-      <div class="sub">The lava waits for no one. Except now.</div>
-      <button id="resumeButton">Resume</button>
-      <div class="hint">P or Esc resumes · R restarts</div>
-    </div>
-
-    <div class="card" id="winCard" hidden>
-      <div class="eyebrow">summit reached</div>
-      <h2>THE BEACON IS LIT</h2>
-      <div class="sub" id="winSub">The ember light cuts through the ash.</div>
-      <table class="scoreSheet" id="winSheet"></table>
-      <button id="againButton">Play again</button>
-      <div class="hint">R restarts the island</div>
-    </div>
-
-    <div class="card" id="loseCard" hidden>
-      <div class="eyebrow">run over</div>
-      <h2 id="loseTitle">THE LAVA TOOK YOU</h2>
-      <div class="reason" id="loseReason">The sea caught you below the rim.</div>
-      <table class="scoreSheet" id="loseSheet"></table>
-      <button id="retryButton">Try again</button>
-      <div class="hint">R restarts the island</div>
-    </div>
-  </div>
-  <div id="versionTag">EMBER SPIRE · SEEDED VOXEL RUN</div>
+<div id="hud">
+  <div id="goal" class="panel"></div>
+  <div id="sea-panel" class="panel"><span id="sea-text">Ember sea</span><div id="sea-track"><div id="sea-bar"></div></div></div>
+  <div id="score-panel" class="panel"></div>
+  <div id="hearts"></div>
+  <div id="belt"></div>
+  <div id="reticle"></div>
+  <div id="dig-ring"></div>
+  <div id="note"></div>
 </div>
 
-<script type="importmap">
-  { "imports": { "three": "./vendor/three.module.min.js" } }
-</script>
-<script type="module" src="./src/main.js"></script>
+<div id="screens">
+  <div id="title-screen" class="overlay">
+    <div class="card panel">
+      <h1>EMBER SPIRE</h1>
+      <p class="tagline">Mine the island. Outbuild the sea. Light the Beacon.</p>
+      <p>The ember sea below climbs <b>one block every 15 seconds</b>, and whatever it touches
+      melts away. Dig <b>8 Ember Ore</b> out of the deep rock, build your way up the stone
+      spire, then stand on the summit and press <b>E</b> to light the Beacon.</p>
+      <div class="rule"></div>
+      <p class="keys"><b>WASD</b> move · <b>Space</b> jump · <b>Shift</b> sprint · drag to orbit · wheel to zoom<br>
+      <b>Hold left-click</b> mine · <b>Right-click / F</b> place · <b>1–6</b> belt · <b>E</b> light the Beacon<br>
+      <b>P</b> pause · <b>R</b> restart · <b>M</b> mute</p>
+      <button id="startButton">Click to play</button>
+    </div>
+  </div>
+
+  <div id="pause-screen" class="overlay" hidden>
+    <div class="card panel">
+      <h1>PAUSED</h1>
+      <p class="tagline">The ember sea is polite enough to wait.</p>
+      <p class="go">P or click to resume</p>
+    </div>
+  </div>
+
+  <div id="winCard" class="overlay" hidden>
+    <div class="card panel">
+      <h1>THE BEACON IS LIT</h1>
+      <p class="score-big" id="win-score">0</p>
+      <p class="tally" id="win-detail"></p>
+      <div class="rule"></div>
+      <p>Gold light spills down the spire and across the water. The sea keeps climbing anyway —
+      but the summit is yours.</p>
+      <p class="go">Play again (R)</p>
+    </div>
+  </div>
+
+  <div id="loseCard" class="overlay" hidden>
+    <div class="card panel">
+      <h1 id="lose-title">THE LAVA TOOK YOU</h1>
+      <p class="score-big danger" id="lose-score">0</p>
+      <p class="tally" id="lose-detail"></p>
+      <div class="rule"></div>
+      <p>Mine higher next time: every block you place is a step the sea cannot take.</p>
+      <p class="go">Try again (R)</p>
+    </div>
+  </div>
+</div>
+
+<script type="importmap">{"imports": {"three": "./vendor/three.module.min.js"}}</script>
+<script type="module" src="./src/boot.js"></script>
 </body>
 </html>

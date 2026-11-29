@@ -6,7 +6,8 @@ const browser = await chromium.launch({
   executablePath: `${process.env.HOME}/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome`,
   args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
-const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+const VIEWPORT = { width: 1280, height: 720 };
+const page = await browser.newPage({ viewport: VIEWPORT });
 const errors = [];
 const external = [];
 page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
